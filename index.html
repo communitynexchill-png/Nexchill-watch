@@ -4,59 +4,128 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NEXCHILL WATCH</title>
+
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#090b12;color:white;font-family:Arial;padding:20px}
+body{
+ margin:0;
+ background:#090b12;
+ color:white;
+ font-family:Arial,sans-serif;
+ padding:20px;
+}
 .container{max-width:850px;margin:auto}
 h1{text-align:center;letter-spacing:4px}
 h1 span{color:#9b83ff}
 .subtitle{text-align:center;color:#999}
-.panel{background:#151925;border:1px solid #34394b;border-radius:16px;padding:20px;margin-top:22px}
-input{width:100%;padding:14px;border-radius:9px;border:1px solid #444;background:#090d17;color:white;margin:8px 0}
-button{padding:13px 17px;border:0;border-radius:9px;background:#7960df;color:white;font-weight:bold;margin:4px;cursor:pointer}
-#player{width:100%;aspect-ratio:16/9;background:#050505;border-radius:12px;margin-top:15px;overflow:hidden}
+.panel{
+ background:#151925;
+ border:1px solid #34394b;
+ border-radius:16px;
+ padding:20px;
+ margin-top:22px;
+}
+input{
+ width:100%;
+ padding:14px;
+ border-radius:9px;
+ border:1px solid #444;
+ background:#090d17;
+ color:white;
+ margin:8px 0;
+}
+button{
+ padding:13px 17px;
+ border:0;
+ border-radius:9px;
+ background:#7960df;
+ color:white;
+ font-weight:bold;
+ margin:4px;
+ cursor:pointer;
+}
+button:active{opacity:.8}
+#player{
+ width:100%;
+ aspect-ratio:16/9;
+ background:#050505;
+ border-radius:12px;
+ margin-top:15px;
+ overflow:hidden;
+}
 #player iframe{width:100%;height:100%}
-.status{color:#a99aff;font-size:13px;word-break:break-word}
+.status{
+ color:#a99aff;
+ font-size:13px;
+ word-break:break-word;
+ line-height:1.6;
+}
 </style>
 </head>
+
 <body>
 <div class="container">
+
 <h1>NEXCHILL <span>WATCH</span></h1>
 <p class="subtitle">WATCH TOGETHER • ANYTIME • ANYWHERE</p>
 
 <div class="panel">
 <h3>🍿 WATCH PARTY</h3>
+
 <input id="room" placeholder="Masukkan Room ID">
+
 <button onclick="createRoom()">BUAT ROOM</button>
 <button onclick="joinRoom()">JOIN ROOM</button>
 <button onclick="copyRoom()">SALIN ROOM ID</button>
-<p class="status" id="roomStatus">Belum terhubung ke room.</p>
+
+<p class="status" id="roomStatus">
+Belum terhubung ke room.
+</p>
 </div>
 
 <div class="panel">
 <h3>🎬 Masukkan tautan YouTube</h3>
+
 <input id="url" placeholder="Tempel link YouTube di sini">
+
 <button onclick="playVideo()">▶ PUTAR VIDEO</button>
+
 <div id="player"></div>
-<p class="status" id="status">Menunggu video...</p>
+
+<p class="status" id="status">
+Menunggu video...
+</p>
 </div>
+
 </div>
 
 <script>
-const SUPABASE_URL="https://xcarxkpzklwpstlmzjlv.supabase.co";
-const SUPABASE_KEY="sb_publishable_vLdiFWD__bDEUq0AoH1Xvg_msL6eWNq";
+const SUPABASE_URL =
+"https://xcarxkpzklwpstlmzjlv.supabase.co";
 
-let roomCode="";
-let player=null;
-let ready=false;
-let applyingRemote=false;
-let isHost=false;
-let lastVideo="";
-let pollTimer=null;
+const SUPABASE_KEY =
+"sb_publishable_vLdiFWD__bDEUq0AoH1Xvg_msL6eWNq";
+
+let roomCode = "";
+let player = null;
+let ready = false;
+let isHost = false;
+let applyingRemote = false;
+
+let lastRemoteVideo = "";
+let pollTimer = null;
+let heartbeatTimer = null;
+let publishing = false;
+
+
+// ==========================
+// SUPABASE RPC
+// ==========================
 
 async function rpc(name,args={}){
- const response=await fetch(
-  SUPABASE_URL+"/rest/v1/rpc/"+name,
+
+ const response = await fetch(
+  SUPABASE_URL + "/rest/v1/rpc/" + name,
   {
    method:"POST",
    headers:{
@@ -67,158 +136,511 @@ async function rpc(name,args={}){
    body:JSON.stringify(args)
   }
  );
- const data=await response.json();
- if(!response.ok) throw new Error(data.message||data.hint||"Supabase error");
+
+ const text = await response.text();
+
+ let data;
+
+ try{
+  data = text ? JSON.parse(text) : null;
+ }catch(e){
+  data = text;
+ }
+
+ if(!response.ok){
+  throw new Error(
+   data?.message ||
+   data?.hint ||
+   "Supabase error"
+  );
+ }
+
  return data;
 }
 
+
+// ==========================
+// UTILITAS
+// ==========================
+
 function getVideoId(value){
+
  try{
-  const u=new URL(value);
-  if(u.hostname==="youtu.be")return u.pathname.slice(1).split("/")[0];
-  if(u.hostname.includes("youtube.com"))
-   return u.searchParams.get("v")||u.pathname.split("/").filter(Boolean).pop();
+
+  const u = new URL(value);
+
+  if(u.hostname==="youtu.be"){
+   return u.pathname.slice(1).split("/")[0];
+  }
+
+  if(
+   u.hostname==="youtube.com" ||
+   u.hostname.endsWith(".youtube.com")
+  ){
+   return u.searchParams.get("v") ||
+    u.pathname.split("/").filter(Boolean).pop();
+  }
+
  }catch(e){}
+
  return null;
 }
+
 
 function setStatus(id,message){
  document.getElementById(id).textContent=message;
 }
 
+
+// ==========================
+// ROOM
+// ==========================
+
 async function createRoom(){
+
  try{
+
+  stopSync();
+
   const data=await rpc("create_watch_room");
+
   roomCode=data.room_code;
   isHost=true;
+  lastRemoteVideo="";
+
   document.getElementById("room").value=roomCode;
+
   startSync();
-  setStatus("roomStatus","Room berhasil dibuat: "+roomCode);
+
+  setStatus(
+   "roomStatus",
+   "Room berhasil dibuat: "+roomCode+
+   " | Kamu adalah HOST."
+  );
+
  }catch(e){
-  setStatus("roomStatus","Gagal membuat room: "+e.message);
+
+  setStatus(
+   "roomStatus",
+   "Gagal membuat room: "+e.message
+  );
+
  }
 }
+
 
 async function joinRoom(){
- const code=document.getElementById("room").value.trim().toUpperCase();
- if(!code)return alert("Masukkan Room ID.");
+
+ const code=document
+  .getElementById("room")
+  .value.trim().toUpperCase();
+
+ if(!code){
+  alert("Masukkan Room ID.");
+  return;
+ }
+
  try{
-  const data=await rpc("get_watch_room",{p_room_code:code});
-  if(!data)return alert("Room tidak ditemukan.");
+
+  stopSync();
+
+  const data=await rpc(
+   "get_watch_room",
+   {p_room_code:code}
+  );
+
+  if(!data){
+   alert("Room tidak ditemukan.");
+   return;
+  }
+
   roomCode=code;
   isHost=false;
+  lastRemoteVideo="";
+
   startSync();
-  setStatus("roomStatus","Berhasil bergabung ke "+roomCode);
+
+  setStatus(
+   "roomStatus",
+   "Berhasil bergabung ke "+roomCode+
+   " | Menunggu sinkronisasi HOST."
+  );
+
   applyRoom(data);
+
  }catch(e){
-  setStatus("roomStatus","Gagal bergabung: "+e.message);
+
+  setStatus(
+   "roomStatus",
+   "Gagal bergabung: "+e.message
+  );
+
  }
 }
+
 
 async function copyRoom(){
- if(!roomCode)return alert("Buat atau gabung room dulu.");
+
+ if(!roomCode){
+  alert("Buat atau gabung room dulu.");
+  return;
+ }
+
  try{
+
   await navigator.clipboard.writeText(roomCode);
   alert("Room ID disalin!");
+
  }catch(e){
+
   alert("Room ID: "+roomCode);
+
  }
 }
 
+
+// ==========================
+// HOST MENYIMPAN STATUS
+// ==========================
+
 async function publishState(){
- if(!roomCode||!ready||applyingRemote)return;
+
+ if(
+  !roomCode ||
+  !isHost ||
+  !ready ||
+  !player ||
+  applyingRemote ||
+  publishing
+ ) return;
+
  const state=player.getPlayerState();
+
+ if(state!==1 && state!==2 && state!==0){
+  return;
+ }
+
+ const video=player.getVideoData()?.video_id || "";
+
+ if(!video)return;
+
  const playing=state===1;
- const video=player.getVideoData()?.video_id||"";
  const time=player.getCurrentTime()||0;
+
+ publishing=true;
+
  try{
+
   await rpc("update_watch_room",{
    p_room_code:roomCode,
    p_video_id:video,
    p_is_playing:playing,
    p_current_time:time
   });
+
  }catch(e){
-  setStatus("status","Gagal menyimpan status: "+e.message);
+
+  setStatus(
+   "status",
+   "Gagal menyimpan status: "+e.message
+  );
+
+ }finally{
+
+  publishing=false;
+
  }
+
 }
+
+
+// ==========================
+// ANGGOTA MENGIKUTI HOST
+// ==========================
 
 function applyRoom(data){
- if(!ready||!data)return;
- applyingRemote=true;
 
- if(data.video_id && data.video_id!==lastVideo){
-  lastVideo=data.video_id;
-  player.loadVideoById(data.video_id);
- }else if(data.video_id && Math.abs(player.getCurrentTime()-(data.current_time||0))>4){
-  player.seekTo(data.current_time||0,true);
+ if(!ready || !data || !player || isHost){
+  return;
  }
 
- if(data.is_playing){
+ const remoteVideo=data.video_id || "";
+
+ if(!remoteVideo)return;
+
+ const remotePlaying=Boolean(data.is_playing);
+ const remoteTime=Number(data.current_time)||0;
+
+ const currentState=player.getPlayerState();
+ const currentVideo=
+  player.getVideoData()?.video_id || "";
+
+
+ // Video berubah: muat sekali saja
+ if(
+  remoteVideo !== lastRemoteVideo &&
+  remoteVideo !== currentVideo
+ ){
+
+  lastRemoteVideo=remoteVideo;
+  applyingRemote=true;
+
+  if(remotePlaying){
+
+   player.loadVideoById({
+    videoId:remoteVideo,
+    startSeconds:remoteTime
+   });
+
+  }else{
+
+   player.cueVideoById({
+    videoId:remoteVideo,
+    startSeconds:remoteTime
+   });
+
+  }
+
+  setTimeout(()=>{
+   applyingRemote=false;
+  },1500);
+
+  return;
+ }
+
+
+ lastRemoteVideo=remoteVideo;
+
+
+ // Putar hanya jika memang belum diputar
+ if(
+  remotePlaying &&
+  currentState!==1 &&
+  currentState!==3
+ ){
+
+  applyingRemote=true;
   player.playVideo();
- }else{
-  player.pauseVideo();
+
+  setTimeout(()=>{
+   applyingRemote=false;
+  },1200);
+
  }
 
- setTimeout(()=>{applyingRemote=false},1200);
+
+ // Jeda hanya jika memang sedang diputar
+ else if(
+  !remotePlaying &&
+  (currentState===1 || currentState===3)
+ ){
+
+  applyingRemote=true;
+  player.pauseVideo();
+
+  setTimeout(()=>{
+   applyingRemote=false;
+  },1200);
+
+ }
+
 }
+
+
+// ==========================
+// SINKRONISASI ROOM
+// ==========================
 
 async function syncRoom(){
- if(!roomCode)return;
+
+ if(!roomCode || isHost || !ready)return;
+
  try{
-  const data=await rpc("get_watch_room",{p_room_code:roomCode});
-  if(data)applyRoom(data);
+
+  const data=await rpc(
+   "get_watch_room",
+   {p_room_code:roomCode}
+  );
+
+  if(data){
+   applyRoom(data);
+  }
+
  }catch(e){
-  setStatus("roomStatus","Koneksi room terganggu: "+e.message);
+
+  setStatus(
+   "roomStatus",
+   "Koneksi room terganggu: "+e.message
+  );
+
  }
+
 }
+
 
 function startSync(){
- if(pollTimer)clearInterval(pollTimer);
+
+ stopSync();
+
+ if(!roomCode)return;
+
  syncRoom();
- pollTimer=setInterval(syncRoom,2000);
+
+ pollTimer=setInterval(()=>{
+  syncRoom();
+ },3000);
+
+
+ // Host mengirim posisi video secara berkala
+ heartbeatTimer=setInterval(()=>{
+
+  if(
+   isHost &&
+   player &&
+   ready &&
+   player.getPlayerState()===1
+  ){
+   publishState();
+  }
+
+ },5000);
+
 }
 
+
+function stopSync(){
+
+ if(pollTimer){
+  clearInterval(pollTimer);
+  pollTimer=null;
+ }
+
+ if(heartbeatTimer){
+  clearInterval(heartbeatTimer);
+  heartbeatTimer=null;
+ }
+
+}
+
+
+// ==========================
+// PUTAR VIDEO
+// ==========================
+
 function playVideo(){
- const value=document.getElementById("url").value.trim();
+
+ const value=document
+  .getElementById("url")
+  .value.trim();
+
  const id=getVideoId(value);
+
  if(!id){
   setStatus("status","Link YouTube tidak valid.");
   return;
  }
+
  if(!ready){
   setStatus("status","Player sedang dimuat. Coba lagi sebentar.");
   return;
  }
- lastVideo=id;
+
+ if(roomCode && !isHost){
+  setStatus(
+   "status",
+   "Hanya HOST yang bisa mengganti video."
+  );
+  return;
+ }
+
+ applyingRemote=false;
+ lastRemoteVideo=id;
+
  player.loadVideoById(id);
- setStatus("status","Video dimuat.");
- setTimeout(publishState,1500);
+
+ setStatus("status","Memuat video...");
+
+ setTimeout(()=>{
+  publishState();
+ },2000);
+
 }
+
+
+// ==========================
+// YOUTUBE PLAYER
+// ==========================
 
 function onYouTubeIframeAPIReady(){
+
  player=new YT.Player("player",{
+
   width:"100%",
   height:"100%",
+
   videoId:"",
-  playerVars:{playsinline:1},
+
+  playerVars:{
+   playsinline:1,
+   rel:0
+  },
+
   events:{
+
    onReady:()=>{
+
     ready=true;
-    setStatus("status","Player siap digunakan.");
+
+    setStatus(
+     "status",
+     "Player siap digunakan."
+    );
+
    },
+
    onStateChange:(event)=>{
-    if(!applyingRemote && (event.data===1||event.data===2)){
+
+    // Hanya HOST yang mengirim status
+    if(
+     isHost &&
+     !applyingRemote &&
+     (
+      event.data===1 ||
+      event.data===2 ||
+      event.data===0
+     )
+    ){
      publishState();
     }
+
+   },
+
+   onError:(event)=>{
+
+    setStatus(
+     "status",
+     "YouTube gagal memuat video. Kode: "+event.data
+    );
+
    }
+
   }
+
  });
+
 }
 
+
+// ==========================
+// LOAD YOUTUBE API
+// ==========================
+
 const tag=document.createElement("script");
+
 tag.src="https://www.youtube.com/iframe_api";
+
 document.head.appendChild(tag);
+
 </script>
 </body>
 </html>
