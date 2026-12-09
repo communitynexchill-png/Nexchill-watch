@@ -2,71 +2,223 @@
 <html lang="id">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NEXCHILL WATCH</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#090b12;color:#fff;font-family:Arial,sans-serif;padding:25px}
+body{margin:0;background:#090b12;color:white;font-family:Arial;padding:20px}
 .container{max-width:850px;margin:auto}
 h1{text-align:center;letter-spacing:4px}
 h1 span{color:#9b83ff}
 .subtitle{text-align:center;color:#999}
-.panel{background:#151925;border:1px solid #34394b;border-radius:16px;padding:20px;margin-top:25px}
-input{width:100%;padding:15px;border-radius:9px;border:1px solid #444;background:#090d17;color:white;margin:8px 0}
-button{padding:13px 18px;border:0;border-radius:9px;background:#7960df;color:white;font-weight:bold;cursor:pointer;margin:4px 4px 4px 0}
-button:hover{background:#947eff}
+.panel{background:#151925;border:1px solid #34394b;border-radius:16px;padding:20px;margin-top:22px}
+input{width:100%;padding:14px;border-radius:9px;border:1px solid #444;background:#090d17;color:white;margin:8px 0}
+button{padding:13px 17px;border:0;border-radius:9px;background:#7960df;color:white;font-weight:bold;margin:4px;cursor:pointer}
 #player{width:100%;aspect-ratio:16/9;background:#050505;border-radius:12px;margin-top:15px;overflow:hidden}
-#player iframe{width:100%;height:100%;border:0}
-.status{color:#a99aff;font-size:13px}
+#player iframe{width:100%;height:100%}
+.status{color:#a99aff;font-size:13px;word-break:break-word}
 </style>
 </head>
 <body>
 <div class="container">
 <h1>NEXCHILL <span>WATCH</span></h1>
 <p class="subtitle">WATCH TOGETHER • ANYTIME • ANYWHERE</p>
+
+<div class="panel">
+<h3>🍿 WATCH PARTY</h3>
+<input id="room" placeholder="Masukkan Room ID">
+<button onclick="createRoom()">BUAT ROOM</button>
+<button onclick="joinRoom()">JOIN ROOM</button>
+<button onclick="copyRoom()">SALIN ROOM ID</button>
+<p class="status" id="roomStatus">Belum terhubung ke room.</p>
+</div>
+
 <div class="panel">
 <h3>🎬 Masukkan tautan YouTube</h3>
 <input id="url" placeholder="Tempel link YouTube di sini">
 <button onclick="playVideo()">▶ PUTAR VIDEO</button>
 <div id="player"></div>
-<p class="status" id="status">Menunggu tautan video...</p>
-</div>
-<div class="panel">
-<h3>🍿 Watch Party</h3>
-<p>Room ID demo — belum dibagikan antaranggota.</p>
-<input id="room" readonly placeholder="Tekan BUAT ROOM">
-<button onclick="createRoom()">BUAT ROOM</button>
-<button onclick="copyRoom()">SALIN ROOM ID</button>
+<p class="status" id="status">Menunggu video...</p>
 </div>
 </div>
+
 <script>
-function getVideoId(url){
+const SUPABASE_URL="https://xcarxkpzklwpstlmzjlv.supabase.co";
+const SUPABASE_KEY="sb_publishable_vLdiFWD__bDEUq0AoH1Xvg_msL6eWNq";
+
+let roomCode="";
+let player=null;
+let ready=false;
+let applyingRemote=false;
+let isHost=false;
+let lastVideo="";
+let pollTimer=null;
+
+async function rpc(name,args={}){
+ const response=await fetch(
+  SUPABASE_URL+"/rest/v1/rpc/"+name,
+  {
+   method:"POST",
+   headers:{
+    "apikey":SUPABASE_KEY,
+    "Authorization":"Bearer "+SUPABASE_KEY,
+    "Content-Type":"application/json"
+   },
+   body:JSON.stringify(args)
+  }
+ );
+ const data=await response.json();
+ if(!response.ok) throw new Error(data.message||data.hint||"Supabase error");
+ return data;
+}
+
+function getVideoId(value){
  try{
-  const u=new URL(url);
-  if(u.hostname==="youtu.be" || u.hostname.endsWith(".youtu.be")) return u.pathname.slice(1).split("/")[0];
-  if(u.hostname.includes("youtube.com")) return u.searchParams.get("v") || u.pathname.split("/").filter(Boolean).pop();
+  const u=new URL(value);
+  if(u.hostname==="youtu.be")return u.pathname.slice(1).split("/")[0];
+  if(u.hostname.includes("youtube.com"))
+   return u.searchParams.get("v")||u.pathname.split("/").filter(Boolean).pop();
  }catch(e){}
  return null;
 }
-function playVideo(){
- const url=document.getElementById("url").value.trim();
- const id=getVideoId(url);
- const status=document.getElementById("status");
- if(!id){status.textContent="Link YouTube tidak valid.";return;}
- document.getElementById("player").innerHTML=
-  `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}" title="YouTube video player" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>`;
- status.textContent="Video dimuat jika pemilik mengizinkan pemutaran embed.";
+
+function setStatus(id,message){
+ document.getElementById(id).textContent=message;
 }
-function createRoom(){
- const id="NEX-"+Math.random().toString(36).substring(2,8).toUpperCase();
- document.getElementById("room").value=id;
+
+async function createRoom(){
+ try{
+  const data=await rpc("create_watch_room");
+  roomCode=data.room_code;
+  isHost=true;
+  document.getElementById("room").value=roomCode;
+  startSync();
+  setStatus("roomStatus","Room berhasil dibuat: "+roomCode);
+ }catch(e){
+  setStatus("roomStatus","Gagal membuat room: "+e.message);
+ }
 }
+
+async function joinRoom(){
+ const code=document.getElementById("room").value.trim().toUpperCase();
+ if(!code)return alert("Masukkan Room ID.");
+ try{
+  const data=await rpc("get_watch_room",{p_room_code:code});
+  if(!data)return alert("Room tidak ditemukan.");
+  roomCode=code;
+  isHost=false;
+  startSync();
+  setStatus("roomStatus","Berhasil bergabung ke "+roomCode);
+  applyRoom(data);
+ }catch(e){
+  setStatus("roomStatus","Gagal bergabung: "+e.message);
+ }
+}
+
 async function copyRoom(){
- const room=document.getElementById("room").value;
- if(!room)return;
- try{await navigator.clipboard.writeText(room);alert("Room ID disalin.");}
- catch(e){alert("Salin Room ID secara manual.");}
+ if(!roomCode)return alert("Buat atau gabung room dulu.");
+ try{
+  await navigator.clipboard.writeText(roomCode);
+  alert("Room ID disalin!");
+ }catch(e){
+  alert("Room ID: "+roomCode);
+ }
 }
+
+async function publishState(){
+ if(!roomCode||!ready||applyingRemote)return;
+ const state=player.getPlayerState();
+ const playing=state===1;
+ const video=player.getVideoData()?.video_id||"";
+ const time=player.getCurrentTime()||0;
+ try{
+  await rpc("update_watch_room",{
+   p_room_code:roomCode,
+   p_video_id:video,
+   p_is_playing:playing,
+   p_current_time:time
+  });
+ }catch(e){
+  setStatus("status","Gagal menyimpan status: "+e.message);
+ }
+}
+
+function applyRoom(data){
+ if(!ready||!data)return;
+ applyingRemote=true;
+
+ if(data.video_id && data.video_id!==lastVideo){
+  lastVideo=data.video_id;
+  player.loadVideoById(data.video_id);
+ }else if(data.video_id && Math.abs(player.getCurrentTime()-(data.current_time||0))>4){
+  player.seekTo(data.current_time||0,true);
+ }
+
+ if(data.is_playing){
+  player.playVideo();
+ }else{
+  player.pauseVideo();
+ }
+
+ setTimeout(()=>{applyingRemote=false},1200);
+}
+
+async function syncRoom(){
+ if(!roomCode)return;
+ try{
+  const data=await rpc("get_watch_room",{p_room_code:roomCode});
+  if(data)applyRoom(data);
+ }catch(e){
+  setStatus("roomStatus","Koneksi room terganggu: "+e.message);
+ }
+}
+
+function startSync(){
+ if(pollTimer)clearInterval(pollTimer);
+ syncRoom();
+ pollTimer=setInterval(syncRoom,2000);
+}
+
+function playVideo(){
+ const value=document.getElementById("url").value.trim();
+ const id=getVideoId(value);
+ if(!id){
+  setStatus("status","Link YouTube tidak valid.");
+  return;
+ }
+ if(!ready){
+  setStatus("status","Player sedang dimuat. Coba lagi sebentar.");
+  return;
+ }
+ lastVideo=id;
+ player.loadVideoById(id);
+ setStatus("status","Video dimuat.");
+ setTimeout(publishState,1500);
+}
+
+function onYouTubeIframeAPIReady(){
+ player=new YT.Player("player",{
+  width:"100%",
+  height:"100%",
+  videoId:"",
+  playerVars:{playsinline:1},
+  events:{
+   onReady:()=>{
+    ready=true;
+    setStatus("status","Player siap digunakan.");
+   },
+   onStateChange:(event)=>{
+    if(!applyingRemote && (event.data===1||event.data===2)){
+     publishState();
+    }
+   }
+  }
+ });
+}
+
+const tag=document.createElement("script");
+tag.src="https://www.youtube.com/iframe_api";
+document.head.appendChild(tag);
 </script>
 </body>
 </html>
