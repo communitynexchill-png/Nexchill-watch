@@ -800,12 +800,16 @@ video.addEventListener("timeupdate",()=>{
 // CEK KONEKSI SUPABASE SAAT HALAMAN DIBUKA
 (async function(){
  try{
-  const response=await fetch(SUPABASE_URL+"/rest/v1/",{
-   headers:{
-    "apikey":SUPABASE_KEY,
-    "Authorization":"Bearer "+SUPABASE_KEY
-   }
-  });
+  const data=await rpc("create_watch_room");
+  roomCode=data.room_code;
+  isHost=true;
+  document.getElementById("room").value=roomCode;
+  startSync();
+  status("roomStatus","Terhubung! Room dibuat: "+roomCode+" | HOST");
+ }catch(error){
+  status("roomStatus","Gagal: "+error.message);
+ }
+})();
 
   if(response.ok){
    status("roomStatus","Terhubung ke Supabase. Silakan buat atau join room.");
