@@ -779,4 +779,43 @@ video.addEventListener("play",()=>{
  }
 });
 
-video.addEventList
+video.addEventListener("pause",()=>{
+ if(isHost&&!applyingRemote){
+  publishState();
+ }
+});
+
+video.addEventListener("seeked",()=>{
+ if(isHost&&!applyingRemote){
+  publishState();
+ }
+});
+
+video.addEventListener("timeupdate",()=>{
+ if(isHost&&!applyingRemote){
+  publishState();
+ }
+});
+
+// CEK KONEKSI SUPABASE SAAT HALAMAN DIBUKA
+(async function(){
+ try{
+  const response=await fetch(SUPABASE_URL+"/rest/v1/",{
+   headers:{
+    "apikey":SUPABASE_KEY,
+    "Authorization":"Bearer "+SUPABASE_KEY
+   }
+  });
+
+  if(response.ok){
+   status("roomStatus","Terhubung ke Supabase. Silakan buat atau join room.");
+  }else{
+   status("roomStatus","Supabase merespons: "+response.status);
+  }
+ }catch(error){
+  status("roomStatus","Belum terhubung: "+error.message);
+ }
+})();
+</script>
+</body>
+</html>
