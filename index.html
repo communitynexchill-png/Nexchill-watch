@@ -718,5 +718,48 @@ function startSync(){
  syncRoom();
 
  pollTimer=setInterval(syncRoom,3000);
+
  heartbeatTimer=setInterval(()=>{
-  if(isHost)publishSta
+  if(isHost)publishState();
+ },3000);
+}
+
+function stopSync(){
+ if(pollTimer)clearInterval(pollTimer);
+ if(heartbeatTimer)clearInterval(heartbeatTimer);
+
+ pollTimer=null;
+ heartbeatTimer=null;
+}
+
+video.addEventListener("play",()=>{
+ if(isHost&&!applyingRemote)publishState();
+});
+
+video.addEventListener("pause",()=>{
+ if(isHost&&!applyingRemote)publishState();
+});
+
+video.addEventListener("seeked",()=>{
+ if(isHost&&!applyingRemote)publishState();
+});
+
+const tag=document.createElement("script");
+tag.src="https://www.youtube.com/iframe_api";
+document.head.appendChild(tag);
+
+window.onYouTubeIframeAPIReady=()=>{
+ ytReady=true;
+ status("status","Player YouTube siap digunakan.");
+
+ if(pendingYouTubeId){
+  const id=pendingYouTubeId;
+  const shouldPlay=pendingYouTubePlay;
+
+  pendingYouTubeId="";
+  setVideo({type:"youtube",id},shouldPlay);
+ }
+};
+</script>
+</body>
+</html>
