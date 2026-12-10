@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="id">
 <head>
@@ -32,11 +31,18 @@ button:disabled{opacity:.5}
 .movieInfo button{width:100%;margin:10px 0 0;padding:10px 6px;font-size:12px}
 .movieOverview{font-size:12px;color:#c4c6d0;line-height:1.45;margin-top:8px}
 .note{font-size:12px;color:#9ca3b8;line-height:1.5}
+.providerGroup{margin-top:15px}
+.providerGroup h4{color:#c5b8ff;margin:10px 0 5px}
+.providerItem{display:flex;align-items:center;gap:10px;background:#0c101b;border:1px solid #34394b;border-radius:10px;padding:9px;margin:8px 0}
+.providerItem img{width:38px;height:38px;border-radius:8px}
+.providerItem span{flex:1;font-size:13px}
+.providerItem button{margin:0;padding:9px 12px;font-size:11px}
 @media(max-width:480px){
  body{padding:12px}
  .panel{padding:15px}
  .searchRow{display:block}
  .searchRow button{width:100%;margin:4px 0}
+ .providerItem{flex-wrap:wrap}
 }
 </style>
 </head>
@@ -60,7 +66,7 @@ button:disabled{opacity:.5}
 <input id="movieQuery" placeholder="Ketik judul film, contoh: Doraemon" onkeydown="if(event.key==='Enter')searchMovies()">
 <button id="searchButton" onclick="searchMovies()">CARI FILM</button>
 </div>
-<p class="note">Cari film, lihat poster dan sinopsis, lalu pilih untuk mencari trailer YouTube jika tersedia.</p>
+<p class="note">Cari film, lihat poster dan sinopsis, lalu periksa layanan streaming resmi yang tercatat di Indonesia.</p>
 <div id="searchStatus" class="status">Masukkan judul film untuk mulai mencari.</div>
 <div id="movieResults" class="results"></div>
 <div id="selectedMovie" class="status"></div>
@@ -68,7 +74,7 @@ button:disabled{opacity:.5}
 
 <div class="panel">
 <h3>🎬 PEMUTAR VIDEO</h3>
-<p class="note">Host juga bisa menempelkan tautan YouTube, MP4, atau WebM yang boleh dibagikan dan diputar.</p>
+<p class="note">Host bisa menempelkan tautan YouTube, MP4, atau WebM yang boleh dibagikan dan diputar.</p>
 <input id="url" placeholder="Tempel link YouTube / MP4 / WebM">
 <button onclick="loadVideo()">▶ DETEKSI & PUTAR</button>
 <div id="videoBox">
@@ -82,8 +88,6 @@ button:disabled{opacity:.5}
 <script>
 const SUPABASE_URL="https://xcarxkpzklwpstlmzjlv.supabase.co";
 const SUPABASE_KEY="sb_publishable_vLdiFWD__bDEUq0AoH1Xvg_msL6eWNq";
-
-// Endpoint Supabase Edge Function untuk pencarian TMDB
 const TMDB_SEARCH_ENDPOINT=
  "https://xcarxkpzklwpstlmzjlv.supabase.co/functions/v1/dynamic-action";
 
@@ -131,7 +135,6 @@ function status(id,msg){
  document.getElementById(id).textContent=msg;
 }
 
-// HEADER UNTUK EDGE FUNCTION
 function tmdbHeaders(){
  return {
   "apikey":SUPABASE_KEY,
@@ -145,7 +148,7 @@ async function searchMovies(){
  const results=document.getElementById("movieResults");
 
  results.innerHTML="";
- document.getElementById("selectedMovie").textContent="";
+ document.getElementById("selectedMovie").innerHTML="";
 
  if(!query){
   status("searchStatus","Ketik judul film terlebih dahulu.");
@@ -216,17 +219,118 @@ async function searchMovies(){
  }
 }
 
-// PILIH FILM DAN CARI TRAILER
+// TAMPILKAN PENYEDIA STREAMING
+function showProviderGroup(container,title,list,watchLink){
+ if(!list||!list.length)return;
+
+ const group=document.createElement("div");
+ group.className="providerGroup";
+
+ const heading=document.createElement("h4");
+ heading.textContent=title;
+ group.appendChild(heading);
+
+ list.forEach(provider=>{
+  const item=document.createElement("div");
+  item.className="providerItem";
+
+  if(provider.logo_path){
+   const img=document.createElement("img");
+   img.src="https://image.tmdb.org/t/p/w92"+provider.logo_path;
+   img.alt=provider.provider_name||"Penyedia";
+   item.appendChild(img);
+  }
+
+  const name=document.createElement("span");
+  name.textContent=provider.provider_name||"Layanan streaming";
+  item.appendChild(name);
+
+  const button=document.createElement("button");
+  button.textContent="LIHAT LAYANAN";
+  button.onclick=()=>{
+   if(watchLink){
+    window.open(watchLink,"_blank","noopener,noreferrer");
+   }else{
+    alert("Cari judul film ini langsung di aplikasi resmi "+name.textContent+".");
+   }
+  };
+
+  item.appendChild(button);
+  group.appendChild(item);
+ });
+
+ container.appendChild(group);
+}
+
+// PILIH FILM, CARI STREAMING DAN TRAILER
 async function chooseMovie(movie){
  const year=(movie.release_date||"").slice(0,4);
  const title=movie.title||"Film";
+ const box=document.getElementById("selectedMovie");
 
- document.getElementById("selectedMovie").textContent=
-  "Film dipilih: "+title+(year?" ("+year+")":"");
+ box.innerHTML="";
 
- status("searchStatus","Sedang mencari trailer "+title+"...");
+ const heading=document.createElement("p");
+ heading.textContent="Film dipilih: "+title+(year?" ("+year+")":"");
+ box.appendChild(heading);
+
+ status("searchStatus","Sedang mencari layanan streaming resmi...");
 
  try{
+  const response=await fetch(
+   TMDB_SEARCH_ENDPOINT+"?providers="+encodeURIComponent(movie.id),
+   {headers:tmdbHeaders()}
+  );
+
+  const data=await response.json();
+
+  if(!response.ok){
+   throw new Error(data.error||data.message||"Gagal mencari penyedia streaming.");
+  }
+
+  const region=data.results;
+
+  if(!region){
+   const empty=document.createElement("p");
+   empty.textContent="Belum ada informasi penyedia streaming untuk film ini di Indonesia.";
+   box.appendChild(empty);
+  }else{
+   const note=document.createElement("p");
+   note.textContent="Layanan yang tercatat untuk Indonesia:";
+   box.appendChild(note);
+
+   showProviderGroup(box,"LANGGANAN",region.flatrate,region.link);
+   showProviderGroup(box,"GRATIS",region.free,region.link);
+   showProviderGroup(box,"DENGAN IKLAN",region.ads,region.link);
+   showProviderGroup(box,"SEWA",region.rent,region.link);
+   showProviderGroup(box,"BELI",region.buy,region.link);
+
+   const attribution=document.createElement("p");
+   attribution.className="note";
+   attribution.textContent="Informasi penyedia berasal dari TMDB. Tekan LIHAT LAYANAN untuk membuka halaman ketersediaan film.";
+   box.appendChild(attribution);
+
+   const hasProviders=[
+    ...(region.flatrate||[]),
+    ...(region.free||[]),
+    ...(region.ads||[]),
+    ...(region.rent||[]),
+    ...(region.buy||[])
+   ].length>0;
+
+   status("searchStatus",hasProviders
+    ?"Informasi layanan streaming ditemukan."
+    :"Belum ada layanan streaming yang tercatat untuk film ini di Indonesia.");
+  }
+
+ }catch(error){
+  status("searchStatus","Pencarian penyedia gagal: "+error.message);
+ }
+
+ // Tetap cari trailer seperti fitur lama
+ try{
+  status("status","Sedang mencari trailer film...");
+
   const response=await fetch(
    TMDB_SEARCH_ENDPOINT+"?movie_id="+encodeURIComponent(movie.id),
    {headers:tmdbHeaders()}
@@ -249,30 +353,27 @@ async function chooseMovie(movie){
    youtubeVideos.find(v=>v.official)||
    youtubeVideos[0];
 
-  if(!trailer){
-   status("searchStatus","Trailer YouTube tidak tersedia untuk film ini. Lu bisa tempel tautan video sendiri.");
-   return;
+  if(trailer){
+   const trailerButton=document.createElement("button");
+   trailerButton.textContent="▶ PUTAR TRAILER";
+
+   trailerButton.onclick=()=>{
+    document.getElementById("url").value=
+     "https://www.youtube.com/watch?v="+trailer.key;
+
+    if(!isHost||!roomCode){
+     status("status","Buat ROOM sebagai HOST untuk memutar trailer.");
+     return;
+    }
+
+    setVideo({type:"youtube",id:trailer.key},true);
+   };
+
+   box.appendChild(trailerButton);
   }
-
-  document.getElementById("selectedMovie").textContent=
-   "Film dipilih: "+title+
-   (year?" ("+year+")":"")+
-   " | Trailer: "+trailer.name;
-
-  document.getElementById("url").value=
-   "https://www.youtube.com/watch?v="+trailer.key;
-
-  status("searchStatus","Trailer ditemukan. Menyiapkan pemutar...");
-
-  if(!isHost||!roomCode){
-   status("searchStatus","Trailer ditemukan. Buat ROOM sebagai HOST untuk memutarnya.");
-   return;
-  }
-
-  setVideo({type:"youtube",id:trailer.key},true);
 
  }catch(error){
-  status("searchStatus","Gagal mengambil trailer: "+error.message);
+  status("status","Gagal mengambil trailer: "+error.message);
  }
 }
 
