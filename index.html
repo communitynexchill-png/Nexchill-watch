@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="id">
 <head>
@@ -31,7 +32,12 @@ button:disabled{opacity:.5}
 .movieInfo button{width:100%;margin:10px 0 0;padding:10px 6px;font-size:12px}
 .movieOverview{font-size:12px;color:#c4c6d0;line-height:1.45;margin-top:8px}
 .note{font-size:12px;color:#9ca3b8;line-height:1.5}
-@media(max-width:480px){body{padding:12px}.panel{padding:15px}.searchRow{display:block}.searchRow button{width:100%;margin:4px 0}}
+@media(max-width:480px){
+ body{padding:12px}
+ .panel{padding:15px}
+ .searchRow{display:block}
+ .searchRow button{width:100%;margin:4px 0}
+}
 </style>
 </head>
 <body>
@@ -54,7 +60,7 @@ button:disabled{opacity:.5}
 <input id="movieQuery" placeholder="Ketik judul film, contoh: Doraemon" onkeydown="if(event.key==='Enter')searchMovies()">
 <button id="searchButton" onclick="searchMovies()">CARI FILM</button>
 </div>
-<p class="note">Cari judul, lihat poster dan sinopsis, lalu pilih film. Katalog film tidak menyediakan pemutaran film.</p>
+<p class="note">Cari film, lihat poster dan sinopsis, lalu pilih untuk mencari trailer YouTube jika tersedia.</p>
 <div id="searchStatus" class="status">Masukkan judul film untuk mulai mencari.</div>
 <div id="movieResults" class="results"></div>
 <div id="selectedMovie" class="status"></div>
@@ -62,7 +68,7 @@ button:disabled{opacity:.5}
 
 <div class="panel">
 <h3>🎬 PEMUTAR VIDEO</h3>
-<p class="note">Setelah memilih film, host dapat menempelkan tautan video yang memang boleh dibagikan atau diputar.</p>
+<p class="note">Host juga bisa menempelkan tautan YouTube, MP4, atau WebM yang boleh dibagikan dan diputar.</p>
 <input id="url" placeholder="Tempel link YouTube / MP4 / WebM">
 <button onclick="loadVideo()">▶ DETEKSI & PUTAR</button>
 <div id="videoBox">
@@ -77,7 +83,9 @@ button:disabled{opacity:.5}
 const SUPABASE_URL="https://xcarxkpzklwpstlmzjlv.supabase.co";
 const SUPABASE_KEY="sb_publishable_vLdiFWD__bDEUq0AoH1Xvg_msL6eWNq";
 
-const TMDB_SEARCH_ENDPOINT="https://xcarxkpzklwpstlmzjlv.supabase.co/functions/v1/dynamic-action";
+// Endpoint Supabase Edge Function untuk pencarian TMDB
+const TMDB_SEARCH_ENDPOINT=
+ "https://xcarxkpzklwpstlmzjlv.supabase.co/functions/v1/dynamic-action";
 
 let roomCode="";
 let isHost=false;
@@ -89,6 +97,9 @@ let lastPublish=0;
 let player=null;
 let ytReady=false;
 let videoType="";
+let pendingYouTubeId="";
+let pendingYouTubePlay=false;
+
 let video=document.getElementById("video");
 let youtubeDiv=document.getElementById("youtubePlayer");
 
@@ -102,10 +113,17 @@ async function rpc(name,args={}){
   },
   body:JSON.stringify(args)
  });
+
  const raw=await res.text();
  let data;
- try{data=raw?JSON.parse(raw):null}catch(e){data=raw}
- if(!res.ok)throw new Error(data?.message||data?.hint||"Supabase error");
+
+ try{data=raw?JSON.parse(raw):null}
+ catch(e){data=raw}
+
+ if(!res.ok){
+  throw new Error(data?.message||data?.hint||"Supabase error");
+ }
+
  return data;
 }
 
@@ -113,9 +131,19 @@ function status(id,msg){
  document.getElementById(id).textContent=msg;
 }
 
+// HEADER UNTUK EDGE FUNCTION
+function tmdbHeaders(){
+ return {
+  "apikey":SUPABASE_KEY,
+  "Authorization":"Bearer "+SUPABASE_KEY
+ };
+}
+
+// PENCARIAN FILM
 async function searchMovies(){
  const query=document.getElementById("movieQuery").value.trim();
  const results=document.getElementById("movieResults");
+
  results.innerHTML="";
  document.getElementById("selectedMovie").textContent="";
 
@@ -131,17 +159,15 @@ async function searchMovies(){
  try{
   const response=await fetch(
    TMDB_SEARCH_ENDPOINT+"?query="+encodeURIComponent(query),
-   {
-    headers:{
-     "apikey":SUPABASE_KEY,
-     "Authorization":"Bearer "+SUPABASE_KEY
-    }
-   }
+   {headers:tmdbHeaders()}
   );
 
-  if(!response.ok)throw new Error("Server pencarian memberikan respons "+response.status);
-
   const data=await response.json();
+
+  if(!response.ok){
+   throw new Error(data.error||data.message||"Server pencarian gagal.");
+  }
+
   const movies=data.results||[];
 
   if(!movies.length){
@@ -182,6 +208,7 @@ async function searchMovies(){
    card.append(img,info);
    results.append(card);
   });
+
  }catch(error){
   status("searchStatus","Pencarian gagal: "+error.message);
  }finally{
@@ -189,24 +216,80 @@ async function searchMovies(){
  }
 }
 
-function chooseMovie(movie){
+// PILIH FILM DAN CARI TRAILER
+async function chooseMovie(movie){
  const year=(movie.release_date||"").slice(0,4);
+ const title=movie.title||"Film";
+
  document.getElementById("selectedMovie").textContent=
-  "Film dipilih: "+(movie.title||"")+
-  (year?" ("+year+")":"")+
-  ". Masukkan sumber video yang berizin di kolom pemutar.";
- document.getElementById("url").focus();
+  "Film dipilih: "+title+(year?" ("+year+")":"");
+
+ status("searchStatus","Sedang mencari trailer "+title+"...");
+
+ try{
+  const response=await fetch(
+   TMDB_SEARCH_ENDPOINT+"?movie_id="+encodeURIComponent(movie.id),
+   {headers:tmdbHeaders()}
+  );
+
+  const data=await response.json();
+
+  if(!response.ok){
+   throw new Error(data.error||data.message||"Gagal mengambil trailer.");
+  }
+
+  const videos=data.results||[];
+
+  const youtubeVideos=videos.filter(v=>
+   v.site==="YouTube"&&v.key&&v.type==="Trailer"
+  );
+
+  const trailer=
+   youtubeVideos.find(v=>v.official&&v.iso_639_1==="id")||
+   youtubeVideos.find(v=>v.official)||
+   youtubeVideos[0];
+
+  if(!trailer){
+   status("searchStatus","Trailer YouTube tidak tersedia untuk film ini. Lu bisa tempel tautan video sendiri.");
+   return;
+  }
+
+  document.getElementById("selectedMovie").textContent=
+   "Film dipilih: "+title+
+   (year?" ("+year+")":"")+
+   " | Trailer: "+trailer.name;
+
+  document.getElementById("url").value=
+   "https://www.youtube.com/watch?v="+trailer.key;
+
+  status("searchStatus","Trailer ditemukan. Menyiapkan pemutar...");
+
+  if(!isHost||!roomCode){
+   status("searchStatus","Trailer ditemukan. Buat ROOM sebagai HOST untuk memutarnya.");
+   return;
+  }
+
+  setVideo({type:"youtube",id:trailer.key},true);
+
+ }catch(error){
+  status("searchStatus","Gagal mengambil trailer: "+error.message);
+ }
 }
 
+// DETEKSI LINK VIDEO
 function detectVideo(url){
  try{
   const u=new URL(url);
   const host=u.hostname.toLowerCase();
 
   if(host==="youtu.be"||host==="youtube.com"||host.endsWith(".youtube.com")){
-   const id=host==="youtu.be"?u.pathname.split("/")[1]:
-    u.searchParams.get("v")||u.pathname.split("/").filter(Boolean).pop();
-   if(id&&/^[\w-]{11}$/.test(id))return {type:"youtube",id};
+   const id=host==="youtu.be"
+    ?u.pathname.split("/")[1]
+    :u.searchParams.get("v")||u.pathname.split("/").filter(Boolean).pop();
+
+   if(id&&/^[\w-]{11}$/.test(id)){
+    return {type:"youtube",id};
+   }
   }
 
   if(/\.(mp4|webm|ogg)$/i.test(u.pathname)){
@@ -217,45 +300,62 @@ function detectVideo(url){
    const match=u.pathname.match(/\/(\d+)/);
    if(match)return {type:"vimeo",id:match[1]};
   }
+
  }catch(e){}
+
  return null;
 }
 
+// BUAT ROOM
 async function createRoom(){
  try{
   stopSync();
+
   const data=await rpc("create_watch_room");
+
   roomCode=data.room_code;
   isHost=true;
   lastRemoteUrl="";
+
   document.getElementById("room").value=roomCode;
+
   startSync();
+
   status("roomStatus","Room dibuat: "+roomCode+" | HOST");
+
  }catch(e){
   status("roomStatus","Gagal membuat room: "+e.message);
  }
 }
 
+// JOIN ROOM
 async function joinRoom(){
  const code=document.getElementById("room").value.trim().toUpperCase();
+
  if(!code)return alert("Masukkan Room ID");
 
  try{
   stopSync();
+
   const data=await rpc("get_watch_room",{p_room_code:code});
+
   if(!data)return alert("Room tidak ditemukan");
 
   roomCode=code;
   isHost=false;
   lastRemoteUrl="";
+
   status("roomStatus","Berhasil JOIN: "+roomCode+" | ANGGOTA");
+
   startSync();
   applyRoom(data);
+
  }catch(e){
   status("roomStatus","Gagal JOIN: "+e.message);
  }
 }
 
+// SALIN ROOM
 async function copyRoom(){
  if(!roomCode)return alert("Buat atau JOIN room dulu");
 
@@ -267,11 +367,13 @@ async function copyRoom(){
  }
 }
 
+// TAMPILKAN PEMUTAR
 function showPlayer(type){
  video.classList.toggle("hidden",type!=="html5");
  youtubeDiv.classList.toggle("hidden",type!=="youtube");
 }
 
+// PUTAR VIDEO DARI INPUT
 function loadVideo(){
  if(!isHost||!roomCode){
   status("status","Buat ROOM terlebih dahulu sebagai HOST.");
@@ -289,6 +391,7 @@ function loadVideo(){
  setVideo(found,true);
 }
 
+// SET VIDEO
 function setVideo(found,fromHost=false){
  applyingRemote=true;
  videoType=found.type;
@@ -305,6 +408,7 @@ function setVideo(found,fromHost=false){
   video.onloadedmetadata=()=>{
    applyingRemote=false;
    status("status","Video siap. Tekan tombol play.");
+
    if(fromHost)publishState();
   };
 
@@ -317,12 +421,17 @@ function setVideo(found,fromHost=false){
   showPlayer("youtube");
 
   if(!ytReady){
+   pendingYouTubeId=found.id;
+   pendingYouTubePlay=fromHost;
+
    applyingRemote=false;
-   status("status","YouTube Player sedang dimuat.");
+   status("status","YouTube Player sedang dimuat. Tunggu sebentar...");
    return;
   }
 
   if(!player){
+   pendingYouTubePlay=fromHost;
+
    player=new YT.Player("youtubePlayer",{
     width:"100%",
     height:"100%",
@@ -331,25 +440,42 @@ function setVideo(found,fromHost=false){
     events:{
      onReady:()=>{
       applyingRemote=false;
-      status("status","YouTube siap. Tekan play.");
+
+      if(pendingYouTubePlay){
+       player.playVideo();
+       pendingYouTubePlay=false;
+      }
+
+      status("status","YouTube siap diputar.");
+
+      if(isHost)publishState();
      },
      onStateChange:()=>{
       if(isHost&&!applyingRemote)publishState();
      }
     }
    });
+
   }else{
    player.loadVideoById(found.id);
-   setTimeout(()=>{applyingRemote=false;},1500);
+
+   if(fromHost)player.playVideo();
+
+   setTimeout(()=>{
+    applyingRemote=false;
+   },1500);
   }
 
  }else if(found.type==="vimeo"){
   showPlayer("youtube");
+
   youtubeDiv.innerHTML=
    '<iframe src="https://player.vimeo.com/video/'+
    encodeURIComponent(found.id)+
    '" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>';
+
   applyingRemote=false;
+
   status("status","Vimeo dibuka. Sinkronisasi kontrol eksternal belum tersedia.");
  }
 
@@ -357,9 +483,12 @@ function setVideo(found,fromHost=false){
   ?"https://www.youtube.com/watch?v="+found.id
   :found.url||"https://vimeo.com/"+found.id;
 
- if(fromHost)setTimeout(publishState,1800);
+ if(fromHost&&found.type!=="youtube"){
+  setTimeout(publishState,1800);
+ }
 }
 
+// KIRIM STATUS VIDEO KE ROOM
 async function publishState(){
  if(!roomCode||!isHost||applyingRemote)return;
 
@@ -369,15 +498,20 @@ async function publishState(){
   url=video.src;
   playing=!video.paused&&!video.ended;
   time=video.currentTime||0;
+
  }else if(videoType==="youtube"&&player&&typeof player.getVideoData==="function"){
   const id=player.getVideoData()?.video_id;
+
   if(!id)return;
+
   url="https://www.youtube.com/watch?v="+id;
   playing=player.getPlayerState()===1;
   time=player.getCurrentTime()||0;
+
  }else return;
 
  if(Date.now()-lastPublish<500)return;
+
  lastPublish=Date.now();
 
  try{
@@ -387,11 +521,13 @@ async function publishState(){
    p_is_playing:playing,
    p_current_time:time
   });
+
  }catch(e){
   status("status","Gagal menyimpan: "+e.message);
  }
 }
 
+// TERAPKAN VIDEO DARI HOST KE ANGGOTA
 function applyRoom(data){
  if(!data||isHost)return;
 
@@ -411,10 +547,15 @@ function applyRoom(data){
   if(video.readyState<1)return;
 
   const target=Number(data.current_time)||0;
-  if(Math.abs(video.currentTime-target)>4)video.currentTime=target;
+
+  if(Math.abs(video.currentTime-target)>4){
+   video.currentTime=target;
+  }
 
   if(data.is_playing&&video.paused){
-   video.play().catch(()=>status("status","Tekan play untuk mengaktifkan video."));
+   video.play().catch(()=>{
+    status("status","Tekan play untuk mengaktifkan video.");
+   });
   }else if(!data.is_playing&&!video.paused){
    video.pause();
   }
@@ -426,17 +567,23 @@ function applyRoom(data){
    player.seekTo(Number(data.current_time)||0,true);
   }
 
-  if(data.is_playing&&state!==1&&state!==3)player.playVideo();
-  else if(!data.is_playing&&state===1)player.pauseVideo();
+  if(data.is_playing&&state!==1&&state!==3){
+   player.playVideo();
+  }else if(!data.is_playing&&state===1){
+   player.pauseVideo();
+  }
  }
 }
 
+// SINKRONISASI ROOM
 async function syncRoom(){
  if(!roomCode||isHost)return;
 
  try{
   const data=await rpc("get_watch_room",{p_room_code:roomCode});
+
   if(data)applyRoom(data);
+
  }catch(e){
   status("roomStatus","Koneksi terganggu: "+e.message);
  }
@@ -444,8 +591,11 @@ async function syncRoom(){
 
 function startSync(){
  stopSync();
+
  syncRoom();
+
  pollTimer=setInterval(syncRoom,3000);
+
  heartbeatTimer=setInterval(()=>{
   if(isHost)publishState();
  },3000);
@@ -454,21 +604,41 @@ function startSync(){
 function stopSync(){
  if(pollTimer)clearInterval(pollTimer);
  if(heartbeatTimer)clearInterval(heartbeatTimer);
+
  pollTimer=null;
  heartbeatTimer=null;
 }
 
-video.addEventListener("play",()=>{if(isHost&&!applyingRemote)publishState();});
-video.addEventListener("pause",()=>{if(isHost&&!applyingRemote)publishState();});
-video.addEventListener("seeked",()=>{if(isHost&&!applyingRemote)publishState();});
+// EVENT VIDEO
+video.addEventListener("play",()=>{
+ if(isHost&&!applyingRemote)publishState();
+});
 
+video.addEventListener("pause",()=>{
+ if(isHost&&!applyingRemote)publishState();
+});
+
+video.addEventListener("seeked",()=>{
+ if(isHost&&!applyingRemote)publishState();
+});
+
+// YOUTUBE API
 const tag=document.createElement("script");
 tag.src="https://www.youtube.com/iframe_api";
 document.head.appendChild(tag);
 
 window.onYouTubeIframeAPIReady=()=>{
  ytReady=true;
- status("status","Player siap digunakan.");
+
+ status("status","Player YouTube siap digunakan.");
+
+ if(pendingYouTubeId){
+  const id=pendingYouTubeId;
+  const shouldPlay=pendingYouTubePlay;
+
+  pendingYouTubeId="";
+  setVideo({type:"youtube",id},shouldPlay);
+ }
 };
 </script>
 </body>
