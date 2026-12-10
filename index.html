@@ -77,9 +77,7 @@ button:disabled{opacity:.5}
 const SUPABASE_URL="https://xcarxkpzklwpstlmzjlv.supabase.co";
 const SUPABASE_KEY="sb_publishable_vLdiFWD__bDEUq0AoH1Xvg_msL6eWNq";
 
-// TMDB BELUM AKTIF.
-// Endpoint pencarian aman akan dipasang setelah backend dibuat.
-const TMDB_SEARCH_ENDPOINT="";
+const TMDB_SEARCH_ENDPOINT="https://xcarxkpzklwpstlmzjlv.supabase.co/functions/v1/dynamic-action";
 
 let roomCode="";
 let isHost=false;
@@ -126,17 +124,21 @@ async function searchMovies(){
   return;
  }
 
- if(!TMDB_SEARCH_ENDPOINT){
-  status("searchStatus","Pencarian belum aktif. Backend TMDB perlu disiapkan terlebih dahulu.");
-  return;
- }
-
  const button=document.getElementById("searchButton");
  button.disabled=true;
  status("searchStatus","Sedang mencari film...");
 
  try{
-  const response=await fetch(TMDB_SEARCH_ENDPOINT+"?query="+encodeURIComponent(query));
+  const response=await fetch(
+   TMDB_SEARCH_ENDPOINT+"?query="+encodeURIComponent(query),
+   {
+    headers:{
+     "apikey":SUPABASE_KEY,
+     "Authorization":"Bearer "+SUPABASE_KEY
+    }
+   }
+  );
+
   if(!response.ok)throw new Error("Server pencarian memberikan respons "+response.status);
 
   const data=await response.json();
